@@ -14,34 +14,37 @@ gsap.ticker.add((time) => {
 
 gsap.ticker.lagSmoothing(0);
 
-document.querySelectorAll('[data-split]').forEach((el) => {
-  const type = el.dataset.split || 'lines';
+// Text split animations — wait for fonts to avoid mid-load reflow breaking line splits
+document.fonts.ready.then(() => {
+  document.querySelectorAll('[data-split]').forEach((el) => {
+    const type = el.dataset.split || 'lines';
 
-  const split = new SplitText(el, {
-    type: type,
-    linesClass: 'split_line',
-    wordsClass: 'split_word',
-    charsClass: 'split_char'
-  });
+    SplitText.create(el, {
+      type: type,
+      linesClass: 'split_line',
+      wordsClass: 'split_word',
+      charsClass: 'split_char',
+      autoSplit: true, // re-splits automatically on resize so line breaks stay correct
+      onSplit(self) {
+        const targets = type === 'chars' ? self.chars
+          : type === 'words' ? self.words
+          : self.lines;
 
-  const targets = type === 'chars' ? split.chars
-    : type === 'words' ? split.words
-    : split.lines;
+        gsap.set(targets, { autoAlpha: 0, y: '0.6em' });
 
-  gsap.set(targets, { autoAlpha: 0, y: '0.6em' });
-
-  ScrollTrigger.create({
-    trigger: el,
-    start: 'top 85%',
-    onEnter: () => {
-      gsap.to(targets, {
-        autoAlpha: 1,
-        y: 0,
-        duration: 0.7,
-        stagger: 0.025,
-        ease: 'power3.out'
-      });
-    }
+        return gsap.to(targets, {
+          autoAlpha: 1,
+          y: 0,
+          duration: 0.7,
+          stagger: 0.025,
+          ease: 'power3.out',
+          scrollTrigger: {
+            trigger: el,
+            start: 'top 85%'
+          }
+        });
+      }
+    });
   });
 });
 
