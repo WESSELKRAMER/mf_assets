@@ -259,70 +259,80 @@ document.addEventListener("DOMContentLoaded", () => {
 
 function initKeenSlider(sliderEl, options) {
   const wrapper = sliderEl.closest('[data-slider-wrapper]') || sliderEl.parentElement;
+  const section = sliderEl.closest('[data-nav-theme]') || wrapper;
 
-  const updateActive = (instance) => {
-    const containerRect = sliderEl.getBoundingClientRect();
-    const containerLeft = containerRect.left;
+  // No "DRAG SLIDER" cursor bubble on sliders
+  for (let el = sliderEl; el && el !== section.parentElement; el = el.parentElement) {
+    if (el.hasAttribute('data-cursor-hover') && el.getAttribute('data-cursor-text') !== 'View full video') {
+      el.removeAttribute('data-cursor-hover');
+      el.removeAttribute('data-cursor-text');
+    }
+  }
 
-    let closestSlide = null;
-    let closestDistance = Infinity;
-
-    instance.slides.forEach((slide) => {
-      const slideRect = slide.getBoundingClientRect();
-      const distance = Math.abs(slideRect.left - containerLeft);
-
-      if (distance < closestDistance) {
-        closestDistance = distance;
-        closestSlide = slide;
-      }
-    });
-
-    instance.slides.forEach((slide) => {
-      slide.classList.toggle('is_active', slide === closestSlide);
-    });
+  // The active slide is tracked by index (not by position), so the last slides can become
+  // active even when keen-slider can't move further because they're already in view.
+  let scrollDriven = false;
+  const setActive = (instance, idx) => {
+    instance.slides.forEach((slide, i) => slide.classList.toggle('is_active', i === idx));
   };
 
   // Scroll-driven sliders can't loop: the page has to continue after the last slide
   const slider = new KeenSlider(sliderEl, {
     ...options,
     loop: false,
-    created: (s) => updateActive(s),
-    slideChanged: (s) => updateActive(s),
-    detailsChanged: (s) => updateActive(s)
+    created: (s) => setActive(s, 0),
+    slideChanged: (s) => { if (!scrollDriven) setActive(s, s.track.details.rel); }
   });
-
-  const scroll = initScrollSlider(slider, sliderEl);
 
   const prevBtn = wrapper.querySelector('[data-slider-nav="prev"]');
   const nextBtn = wrapper.querySelector('[data-slider-nav="next"]');
 
-  prevBtn?.addEventListener('click', () => scroll ? scroll.go(-1) : slider.prev());
-  nextBtn?.addEventListener('click', () => scroll ? scroll.go(1) : slider.next());
+  scrollDriven = initScrollSlider(slider, sliderEl, section, setActive);
+
+  if (scrollDriven) {
+    // Arrows aren't needed when scrolling drives the slider
+    const navWrap = prevBtn?.parentElement;
+    if (navWrap && [...navWrap.children].every((c) => c.hasAttribute('data-slider-nav'))) {
+      navWrap.style.display = 'none';
+    } else {
+      [prevBtn, nextBtn].forEach((btn) => btn && (btn.style.display = 'none'));
+    }
+  } else {
+    prevBtn?.addEventListener('click', (e) => { e.preventDefault(); slider.prev(); });
+    nextBtn?.addEventListener('click', (e) => { e.preventDefault(); slider.next(); });
+  }
 }
 
-// Scrolljacking: pin the slider's section and let vertical scroll step through the
-// slides. The page only continues scrolling once the last slide is reached.
-// Pinned element: [data-slider-pin] if present, else the surrounding [data-nav-theme] section.
+// Scrolljacking: pin the slider and let vertical scroll step through every slide.
+// The page only continues scrolling once the last slide is active.
+// Pinned element: [data-slider-pin] if present; else the section, unless that section holds
+// more than one slider (e.g. /projects) — then each slider's own wrapper is pinned.
 const SLIDER_SCROLL_PER_SLIDE = 0.6; // viewport heights of scrolling per slide
 
-function initScrollSlider(slider, sliderEl) {
-  const details = slider.track.details;
-  if (!details) return null;
+function initScrollSlider(slider, sliderEl, section, setActive) {
+  const count = slider.slides.length;
+  const steps = count - 1;
+  if (steps < 1) return false;
 
-  const minIdx = details.minIdx;
-  const steps = () => slider.track.details.maxIdx - minIdx;
-  if (steps() < 1) return null;
-
+  const sliderCount = section.querySelectorAll('.keen-slider').length;
   const pinEl = sliderEl.closest('[data-slider-pin]')
-    || sliderEl.closest('[data-nav-theme]')
-    || sliderEl.parentElement;
+    || (sliderCount > 1
+      ? (sliderEl.closest('[data-slider-wrapper]') || sliderEl.closest('.projects_about_inner') || sliderEl.parentElement)
+      : section);
 
-  let current = slider.track.details.abs;
-  let locked = false; // true while we scroll the page programmatically (buttons / drag sync)
+  let current = 0;
+  let locked = false; // true while we scroll the page programmatically (drag sync)
+
+  const goTo = (idx) => {
+    current = idx;
+    setActive(slider, idx);
+    // keen-slider stops once the last slides are in view; clamp the position, not the active state
+    slider.moveToIdx(Math.min(idx, slider.track.details.maxIdx));
+  };
 
   const st = ScrollTrigger.create({
     trigger: sliderEl,
-    // Whole section fits in the viewport: center the section (keeps its heading visible).
+    // Pinned element fits in the viewport: center it (keeps its heading visible).
     // Otherwise center the slider itself.
     start: () => {
       const vh = window.innerHeight;
@@ -332,7 +342,7 @@ function initScrollSlider(slider, sliderEl) {
       const r = sliderEl.getBoundingClientRect();
       return r.top + y + r.height / 2 - vh / 2;
     },
-    end: () => '+=' + steps() * window.innerHeight * SLIDER_SCROLL_PER_SLIDE,
+    end: () => '+=' + steps * window.innerHeight * SLIDER_SCROLL_PER_SLIDE,
     pin: pinEl,
     pinSpacing: true,
     anticipatePin: 1,
@@ -340,52 +350,33 @@ function initScrollSlider(slider, sliderEl) {
     invalidateOnRefresh: true,
     onUpdate: (self) => {
       if (locked) return;
-      const idx = minIdx + Math.round(self.progress * steps());
-      if (idx !== current) {
-        current = idx;
-        slider.moveToIdx(idx);
-      }
+      const idx = Math.round(self.progress * steps);
+      if (idx !== current) goTo(idx);
     }
   });
 
-  // Scroll position that corresponds to a slide index
-  const scrollForIdx = (idx) =>
-    st.start + ((idx - minIdx) / steps()) * (st.end - st.start);
-
-  const scrollToIdx = (idx) => {
-    idx = gsap.utils.clamp(minIdx, minIdx + steps(), idx);
-    current = idx;
-    slider.moveToIdx(idx);
-    locked = true;
-    lenis.scrollTo(scrollForIdx(idx), {
-      duration: 0.8,
-      onComplete: () => { locked = false; }
-    });
-  };
-
-  // Inclusive check: at exactly the last slide st.isActive is already false
+  // Keep page scroll in sync when the user drags/swipes the slider while pinned
   const inRange = () => {
     const y = st.scroll();
     return y >= st.start - 2 && y <= st.end + 2;
   };
-
-  // Keep page scroll in sync when the user drags/swipes the slider while pinned
   let dragged = false;
   slider.on('dragStarted', () => { dragged = true; });
   slider.on('animationEnded', () => {
     if (!dragged) return;
     dragged = false;
     if (locked || !inRange()) return;
-    const idx = slider.track.details.abs;
-    if (idx !== current) scrollToIdx(idx);
+    const idx = slider.track.details.rel;
+    if (idx === current) return;
+    goTo(idx);
+    locked = true;
+    lenis.scrollTo(st.start + (idx / steps) * (st.end - st.start), {
+      duration: 0.8,
+      onComplete: () => { locked = false; }
+    });
   });
 
-  return {
-    go: (dir) => {
-      if (inRange()) scrollToIdx(current + dir);
-      else dir > 0 ? slider.next() : slider.prev();
-    }
-  };
+  return true;
 }
 
 document.querySelectorAll('[data-team-slider]').forEach((sliderEl) => {
