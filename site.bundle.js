@@ -311,6 +311,7 @@ function initKeenSlider(sliderEl, options) {
 // Pinned element: [data-slider-pin] if present; else the section, unless that section holds
 // more than one slider (e.g. /projects) — then each slider's own wrapper is pinned.
 const SLIDER_SCROLL_PER_SLIDE = 0.6; // viewport heights of scrolling per slide
+const SLIDER_END_GAP = 0.1; // empty space after the last slide, as a fraction of the viewport width
 
 function initScrollSlider(slider, sliderEl, section, setActive) {
   const count = slider.slides.length;
@@ -326,17 +327,29 @@ function initScrollSlider(slider, sliderEl, section, setActive) {
   let current = 0;
   let locked = false; // true while we scroll the page programmatically (drag sync)
 
-  // Track position of every slide, clamped to what keen-slider can actually reach
+  // Track position (keen units) for every slide. Slides stop where keen-slider would stop them,
+  // except the last one: the track runs on until that slide ends SLIDER_END_GAP from the
+  // viewport's right edge, so the slider never ends glued to the edge.
   let positions = [];
   const measure = () => {
     const d = slider.track.details;
-    if (!d) return;
-    positions = d.slides.map((slide) =>
-      Math.min(Math.max(d.position + slide.distance, d.min), d.max));
+    if (!d || !d.slides.length) return;
+    const last = d.slides.length - 1;
+    const lastEl = slider.slides[last];
+    const pxPerUnit = lastEl.offsetWidth / d.slides[last].size;
+    if (!pxPerUnit || !isFinite(pxPerUnit)) return;
+    // Slide i sits in its (centered) spot when the track is at: distance of i - distance of 0
+    const base = d.slides[0].distance;
+    const raw = d.slides.map((slide) => slide.distance - base);
+    const viewportRight = document.documentElement.clientWidth;
+    const gapPx = viewportRight * SLIDER_END_GAP;
+    const lastRight = lastEl.getBoundingClientRect().right;
+    const end = Math.max(d.max, d.position + (lastRight - (viewportRight - gapPx)) / pxPerUnit);
+    positions = raw.map((pos, i) => (i === last ? end : Math.min(Math.max(pos, d.min), Math.min(d.max, end))));
   };
-  measure();
-  slider.on('updated', measure);
-  slider.on('optionsChanged', measure);
+  const remeasure = () => requestAnimationFrame(() => { measure(); if (st) scrub(st.progress); });
+  slider.on('updated', remeasure);
+  slider.on('optionsChanged', remeasure);
 
   const setCurrent = (idx) => {
     if (idx === current) return;
@@ -355,7 +368,8 @@ function initScrollSlider(slider, sliderEl, section, setActive) {
     setCurrent(Math.round(f));
   };
 
-  const st = ScrollTrigger.create({
+  let st = null;
+  st = ScrollTrigger.create({
     trigger: sliderEl,
     // Pinned element fits in the viewport: center it (keeps its heading visible).
     // Otherwise center the slider itself.
