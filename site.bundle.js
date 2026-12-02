@@ -470,3 +470,25 @@ function initDynamicTextCursor() {
 document.addEventListener("DOMContentLoaded", () => {
   initDynamicTextCursor();
 });
+
+// Defer the Vimeo player in the hero pop-up: the iframe sits in a hidden overlay but
+// would otherwise load the full Vimeo player on every home page visit.
+// Load it only once someone opens the pop-up.
+(function deferPopupVideo() {
+  const iframe = document.querySelector('.vimeo_wrapper iframe');
+  const trigger = document.querySelector('.hero_img_wrap');
+  if (!iframe || !trigger) return;
+
+  const src = iframe.getAttribute('src');
+  if (!src || src === 'about:blank') return;
+
+  iframe.dataset.src = src;
+  iframe.setAttribute('src', 'about:blank');
+
+  trigger.addEventListener('click', () => {
+    if (iframe.dataset.src) {
+      iframe.setAttribute('src', iframe.dataset.src);
+      delete iframe.dataset.src;
+    }
+  }, { capture: true, once: true });
+})();
