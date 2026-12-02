@@ -272,8 +272,20 @@ function initKeenSlider(sliderEl, options) {
   // The active slide is tracked by index (not by position), so the last slides can become
   // active even when keen-slider can't move further because they're already in view.
   let scrollDriven = false;
+  const prevBtn = wrapper.querySelector('[data-slider-nav="prev"]');
+  const nextBtn = wrapper.querySelector('[data-slider-nav="next"]');
+
+  // Dim the arrow that can't go any further
+  const setBtnState = (btn, enabled) => {
+    if (!btn) return;
+    btn.style.opacity = enabled ? '' : '0.35';
+    btn.style.pointerEvents = enabled ? '' : 'none';
+    btn.setAttribute('aria-disabled', String(!enabled));
+  };
   const setActive = (instance, idx) => {
     instance.slides.forEach((slide, i) => slide.classList.toggle('is_active', i === idx));
+    setBtnState(prevBtn, idx > 0);
+    setBtnState(nextBtn, idx < instance.slides.length - 1);
   };
 
   // Scroll-driven sliders can't loop: the page has to continue after the last slide
@@ -284,23 +296,14 @@ function initKeenSlider(sliderEl, options) {
     slideChanged: (s) => { if (!scrollDriven) setActive(s, s.track.details.rel); }
   });
 
-  const prevBtn = wrapper.querySelector('[data-slider-nav="prev"]');
-  const nextBtn = wrapper.querySelector('[data-slider-nav="next"]');
+  const scrollNav = initScrollSlider(slider, sliderEl, section, setActive);
+  scrollDriven = !!scrollNav;
 
-  scrollDriven = initScrollSlider(slider, sliderEl, section, setActive);
-
-  if (scrollDriven) {
-    // Arrows aren't needed when scrolling drives the slider
-    const navWrap = prevBtn?.parentElement;
-    if (navWrap && [...navWrap.children].every((c) => c.hasAttribute('data-slider-nav'))) {
-      navWrap.style.display = 'none';
-    } else {
-      [prevBtn, nextBtn].forEach((btn) => btn && (btn.style.display = 'none'));
-    }
-  } else {
-    prevBtn?.addEventListener('click', (e) => { e.preventDefault(); slider.prev(); });
-    nextBtn?.addEventListener('click', (e) => { e.preventDefault(); slider.next(); });
-  }
+  // Arrows: on scroll-driven sliders they scroll the page to the next/previous slide,
+  // so the slider, the page position and Lenis always agree.
+  const step = (delta) => (scrollNav ? scrollNav.step(delta) : delta < 0 ? slider.prev() : slider.next());
+  prevBtn?.addEventListener('click', (e) => { e.preventDefault(); step(-1); });
+  nextBtn?.addEventListener('click', (e) => { e.preventDefault(); step(1); });
 }
 
 // Scrolljacking: pin the slider and let vertical scroll step through every slide.
@@ -312,7 +315,7 @@ const SLIDER_SCROLL_PER_SLIDE = 0.6; // viewport heights of scrolling per slide
 function initScrollSlider(slider, sliderEl, section, setActive) {
   const count = slider.slides.length;
   const steps = count - 1;
-  if (steps < 1) return false;
+  if (steps < 1) return null;
 
   const sliderCount = section.querySelectorAll('.keen-slider').length;
   const pinEl = sliderEl.closest('[data-slider-pin]')
@@ -375,6 +378,7 @@ function initScrollSlider(slider, sliderEl, section, setActive) {
   });
 
   // Keep page scroll in sync when the user drags/swipes the slider while pinned
+  const scrollFor = (idx) => st.start + (idx / steps) * (st.end - st.start);
   const inRange = () => {
     const y = st.scroll();
     return y >= st.start - 2 && y <= st.end + 2;
@@ -389,13 +393,30 @@ function initScrollSlider(slider, sliderEl, section, setActive) {
     if (idx === current) return;
     setCurrent(idx);
     locked = true;
-    lenis.scrollTo(st.start + (idx / steps) * (st.end - st.start), {
+    lenis.scrollTo(scrollFor(idx), {
       duration: 0.8,
       onComplete: () => { locked = false; }
     });
   });
 
-  return true;
+  // Arrow buttons: scroll the page to the slide's position; the scrub moves the slider along.
+  // Repeated clicks during the animation stack up from the pending target.
+  let navTarget = null;
+  // Fallback reset in case the user interrupts the scroll animation (no onComplete then)
+  const clearTarget = gsap.delayedCall(1.2, () => { navTarget = null; }).pause();
+  const step = (delta) => {
+    const from = navTarget ?? current;
+    const idx = Math.min(Math.max(from + delta, 0), steps);
+    if (idx === from) return;
+    navTarget = idx;
+    clearTarget.restart(true);
+    lenis.scrollTo(scrollFor(idx), {
+      duration: 0.9,
+      onComplete: () => { navTarget = null; }
+    });
+  };
+
+  return { step };
 }
 
 document.querySelectorAll('[data-team-slider]').forEach((sliderEl) => {
