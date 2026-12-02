@@ -282,23 +282,114 @@ function initKeenSlider(sliderEl, options) {
     });
   };
 
+  // Scroll-driven sliders can't loop: the page has to continue after the last slide
   const slider = new KeenSlider(sliderEl, {
     ...options,
+    loop: false,
     created: (s) => updateActive(s),
     slideChanged: (s) => updateActive(s),
     detailsChanged: (s) => updateActive(s)
   });
 
+  const scroll = initScrollSlider(slider, sliderEl);
+
   const prevBtn = wrapper.querySelector('[data-slider-nav="prev"]');
   const nextBtn = wrapper.querySelector('[data-slider-nav="next"]');
 
-  prevBtn?.addEventListener('click', () => slider.prev());
-  nextBtn?.addEventListener('click', () => slider.next());
+  prevBtn?.addEventListener('click', () => scroll ? scroll.go(-1) : slider.prev());
+  nextBtn?.addEventListener('click', () => scroll ? scroll.go(1) : slider.next());
+}
+
+// Scrolljacking: pin the slider's section and let vertical scroll step through the
+// slides. The page only continues scrolling once the last slide is reached.
+// Pinned element: [data-slider-pin] if present, else the surrounding [data-nav-theme] section.
+const SLIDER_SCROLL_PER_SLIDE = 0.6; // viewport heights of scrolling per slide
+
+function initScrollSlider(slider, sliderEl) {
+  const details = slider.track.details;
+  if (!details) return null;
+
+  const minIdx = details.minIdx;
+  const steps = () => slider.track.details.maxIdx - minIdx;
+  if (steps() < 1) return null;
+
+  const pinEl = sliderEl.closest('[data-slider-pin]')
+    || sliderEl.closest('[data-nav-theme]')
+    || sliderEl.parentElement;
+
+  let current = slider.track.details.abs;
+  let locked = false; // true while we scroll the page programmatically (buttons / drag sync)
+
+  const st = ScrollTrigger.create({
+    trigger: sliderEl,
+    // Whole section fits in the viewport: center the section (keeps its heading visible).
+    // Otherwise center the slider itself.
+    start: () => {
+      const vh = window.innerHeight;
+      const y = window.scrollY;
+      const pinRect = pinEl.getBoundingClientRect();
+      if (pinRect.height <= vh) return pinRect.top + y - (vh - pinRect.height) / 2;
+      const r = sliderEl.getBoundingClientRect();
+      return r.top + y + r.height / 2 - vh / 2;
+    },
+    end: () => '+=' + steps() * window.innerHeight * SLIDER_SCROLL_PER_SLIDE,
+    pin: pinEl,
+    pinSpacing: true,
+    anticipatePin: 1,
+    refreshPriority: 1,
+    invalidateOnRefresh: true,
+    onUpdate: (self) => {
+      if (locked) return;
+      const idx = minIdx + Math.round(self.progress * steps());
+      if (idx !== current) {
+        current = idx;
+        slider.moveToIdx(idx);
+      }
+    }
+  });
+
+  // Scroll position that corresponds to a slide index
+  const scrollForIdx = (idx) =>
+    st.start + ((idx - minIdx) / steps()) * (st.end - st.start);
+
+  const scrollToIdx = (idx) => {
+    idx = gsap.utils.clamp(minIdx, minIdx + steps(), idx);
+    current = idx;
+    slider.moveToIdx(idx);
+    locked = true;
+    lenis.scrollTo(scrollForIdx(idx), {
+      duration: 0.8,
+      onComplete: () => { locked = false; }
+    });
+  };
+
+  // Inclusive check: at exactly the last slide st.isActive is already false
+  const inRange = () => {
+    const y = st.scroll();
+    return y >= st.start - 2 && y <= st.end + 2;
+  };
+
+  // Keep page scroll in sync when the user drags/swipes the slider while pinned
+  let dragged = false;
+  slider.on('dragStarted', () => { dragged = true; });
+  slider.on('animationEnded', () => {
+    if (!dragged) return;
+    dragged = false;
+    if (locked || !inRange()) return;
+    const idx = slider.track.details.abs;
+    if (idx !== current) scrollToIdx(idx);
+  });
+
+  return {
+    go: (dir) => {
+      if (inRange()) scrollToIdx(current + dir);
+      else dir > 0 ? slider.next() : slider.prev();
+    }
+  };
 }
 
 document.querySelectorAll('[data-team-slider]').forEach((sliderEl) => {
   initKeenSlider(sliderEl, {
-    loop: true,
     centered: true,
     slides: { perView: 1.2, spacing: 8 },
     breakpoints: {
@@ -310,7 +401,6 @@ document.querySelectorAll('[data-team-slider]').forEach((sliderEl) => {
 
 document.querySelectorAll('[data-project-slider]').forEach((sliderEl) => {
   initKeenSlider(sliderEl, {
-    loop: false,
     centered: true,
     slides: { perView: 1.5, spacing: 8 },
     breakpoints: {
@@ -318,6 +408,17 @@ document.querySelectorAll('[data-project-slider]').forEach((sliderEl) => {
       '(min-width: 1280px)': { slides: { perView: 2.8, spacing: 24 } }
     }
   });
+});
+
+// Pins were created after other triggers: re-order so everything below accounts for pin spacing
+ScrollTrigger.sort();
+window.addEventListener('load', () => ScrollTrigger.refresh());
+
+// Lazy-loaded images change the layout after ScrollTrigger measured it, which makes
+// pinned sections jump. Re-measure (debounced) whenever one finishes loading.
+const refreshScrollTriggers = gsap.delayedCall(0.2, () => ScrollTrigger.refresh()).pause();
+document.querySelectorAll('img[loading="lazy"]').forEach((img) => {
+  if (!img.complete) img.addEventListener('load', () => refreshScrollTriggers.restart(true), { once: true });
 });
 
 function initDynamicTextCursor() {
