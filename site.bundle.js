@@ -323,11 +323,33 @@ function initScrollSlider(slider, sliderEl, section, setActive) {
   let current = 0;
   let locked = false; // true while we scroll the page programmatically (drag sync)
 
-  const goTo = (idx) => {
+  // Track position of every slide, clamped to what keen-slider can actually reach
+  let positions = [];
+  const measure = () => {
+    const d = slider.track.details;
+    if (!d) return;
+    positions = d.slides.map((slide) =>
+      Math.min(Math.max(d.position + slide.distance, d.min), d.max));
+  };
+  measure();
+  slider.on('updated', measure);
+  slider.on('optionsChanged', measure);
+
+  const setCurrent = (idx) => {
+    if (idx === current) return;
     current = idx;
     setActive(slider, idx);
-    // keen-slider stops once the last slides are in view; clamp the position, not the active state
-    slider.moveToIdx(Math.min(idx, slider.track.details.maxIdx));
+  };
+
+  // Scroll progress maps continuously onto the track, so the slider glides with Lenis
+  const scrub = (progress) => {
+    if (!positions.length) measure();
+    const f = Math.min(Math.max(progress, 0), 1) * steps;
+    const i = Math.min(Math.floor(f), steps - 1);
+    const pos = positions[i] + (positions[i + 1] - positions[i]) * (f - i);
+    slider.animator.stop();
+    slider.track.to(pos);
+    setCurrent(Math.round(f));
   };
 
   const st = ScrollTrigger.create({
@@ -348,11 +370,8 @@ function initScrollSlider(slider, sliderEl, section, setActive) {
     anticipatePin: 1,
     refreshPriority: 1,
     invalidateOnRefresh: true,
-    onUpdate: (self) => {
-      if (locked) return;
-      const idx = Math.round(self.progress * steps);
-      if (idx !== current) goTo(idx);
-    }
+    onRefresh: (self) => { measure(); scrub(self.progress); },
+    onUpdate: (self) => { if (!locked) scrub(self.progress); }
   });
 
   // Keep page scroll in sync when the user drags/swipes the slider while pinned
@@ -368,7 +387,7 @@ function initScrollSlider(slider, sliderEl, section, setActive) {
     if (locked || !inRange()) return;
     const idx = slider.track.details.rel;
     if (idx === current) return;
-    goTo(idx);
+    setCurrent(idx);
     locked = true;
     lenis.scrollTo(st.start + (idx / steps) * (st.end - st.start), {
       duration: 0.8,
