@@ -115,6 +115,13 @@ window.addEventListener('load', () => {
     }, 0);
   });
 
+  // The language switcher fades out with the collapsing nav (opacity only, so its CSS
+  // positioning/translate stays intact)
+  const langSwitch = wrapper.querySelector('[data-lang-switch]');
+  if (langSwitch) {
+    tl.to(langSwitch, { autoAlpha: 0, ease: 'power2.out', duration: 0.3 }, 0);
+  }
+
   ScrollTrigger.create({
     start: 0,
     end: 'max',
