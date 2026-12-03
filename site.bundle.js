@@ -537,3 +537,27 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }, { capture: true, once: true });
 })();
+
+// Language switcher (EN default, NL at /nl): link each button to the same page in that locale
+// and mark the current language. Uses Webflow's hreflang alternates, falls back to the /nl prefix.
+(function initLangSwitch() {
+  const switches = document.querySelectorAll('[data-lang-switch]');
+  if (!switches.length) return;
+  const current = (document.documentElement.lang || 'en').slice(0, 2).toLowerCase();
+  const alternates = [...document.querySelectorAll('link[rel="alternate"][hreflang]')];
+  const basePath = location.pathname.replace(/^\/nl(?=\/|$)/, '') || '/';
+  const fallback = { en: basePath, nl: '/nl' + (basePath === '/' ? '' : basePath) };
+  const hrefFor = (lang) => {
+    const alt = alternates.find((l) => l.hreflang.toLowerCase().startsWith(lang));
+    return alt ? alt.getAttribute('href') : fallback[lang];
+  };
+  switches.forEach((wrap) => {
+    wrap.querySelectorAll('[data-lang]').forEach((link) => {
+      const lang = link.dataset.lang;
+      if (hrefFor(lang)) link.setAttribute('href', hrefFor(lang));
+      const active = lang === current;
+      link.classList.toggle('is-active', active);
+      if (active) link.setAttribute('aria-current', 'true');
+    });
+  });
+})();
