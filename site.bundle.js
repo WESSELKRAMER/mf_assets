@@ -263,7 +263,7 @@ function initKeenSlider(sliderEl, options) {
 
   // No "DRAG SLIDER" cursor bubble on sliders
   for (let el = sliderEl; el && el !== section.parentElement; el = el.parentElement) {
-    if (el.hasAttribute('data-cursor-hover') && el.getAttribute('data-cursor-text') !== 'View full video') {
+    if (el.hasAttribute('data-cursor-hover') && !['View full video', 'Bekijk de hele video'].includes(el.getAttribute('data-cursor-text'))) {
       el.removeAttribute('data-cursor-hover');
       el.removeAttribute('data-cursor-text');
     }
@@ -559,5 +559,46 @@ document.addEventListener("DOMContentLoaded", () => {
       link.classList.toggle('is-active', active);
       if (active) link.setAttribute('aria-current', 'true');
     });
+  });
+})();
+
+// Dutch strings that live in embeds and attributes (not reachable by Webflow localization)
+(function initDutchStrings() {
+  if ((document.documentElement.lang || '').slice(0, 2).toLowerCase() !== 'nl') return;
+  const t = {
+    'Donation form': 'Donatieformulier',
+    'Name': 'Naam',
+    'Email': 'E-mail',
+    'Message (optional)': 'Bericht (optioneel)',
+    'Donation amount': 'Donatiebedrag',
+    'Donate': 'Doneer',
+    'Processing...': 'Bezig...',
+    'Something went wrong, please try again.': 'Er ging iets mis, probeer het opnieuw.',
+    'View full video': 'Bekijk de hele video',
+    'DRAG SLIDER': 'SLEEP',
+    'Pause video': 'Video pauzeren',
+    'Play video': 'Video afspelen',
+  };
+  const tr = (v) => (v && t[v.trim()]) || null;
+  const swapText = (el) => { const n = tr(el.textContent); if (n) el.textContent = n; };
+
+  document.querySelectorAll('.donate_title, .donate_label, .donate_button_label, [data-donate-error]').forEach(swapText);
+  document.querySelectorAll('[data-cursor-text]').forEach((el) => {
+    const n = tr(el.getAttribute('data-cursor-text'));
+    if (n) el.setAttribute('data-cursor-text', n);
+  });
+  document.querySelectorAll('[alt], [aria-label]').forEach((el) => {
+    ['alt', 'aria-label'].forEach((a) => {
+      const n = tr(el.getAttribute(a));
+      if (n) el.setAttribute(a, n);
+    });
+  });
+
+  // The donate embed rewrites its button label while submitting
+  document.querySelectorAll('.donate_button_label').forEach((el) => {
+    new MutationObserver(() => {
+      const n = tr(el.textContent);
+      if (n && n !== el.textContent) el.textContent = n;
+    }).observe(el, { childList: true, characterData: true, subtree: true });
   });
 })();
