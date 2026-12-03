@@ -14,6 +14,45 @@ gsap.ticker.add((time) => {
 
 gsap.ticker.lagSmoothing(0);
 
+// Dutch headings: Webflow's localization stores component titles as plain text, which drops the
+// serif "_alt" span and <strong> parts. Rebuild them before SplitText runs.
+// Notation: [..] = alt span, *..* = strong, | = line break.
+(function restoreDutchHeadingStyles() {
+  if ((document.documentElement.lang || '').slice(0, 2).toLowerCase() !== 'nl') return;
+  const templates = [
+    '[als vrijheid wordt afgenomen]|vinden we vrijheid in|beweging',
+    '[beweging die]|het verschil maakt',
+    '[onze] aanpak',
+    '[onze] projecten',
+    '[over] ons',
+    '[ons] team',
+    '[Het begon met]|*één dansles*',
+    '[veilige sessies]|*met ruimte voor keuze*',
+    '[het opleiden en begeleiden]|van onze coaches',
+    '[Hun tempo.|Hun keuze.|]*Hun weg*|*vooruit.*',
+  ];
+  const key = (t) => t.replace(/[‍\s|*\[\]]/g, '').toLowerCase();
+  const byKey = new Map(templates.map((t) => [key(t), t]));
+  const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const lines = (t) => t.split('|').map(esc).join('<br>');
+  const render = (tpl, altClass) => tpl
+    .replace(/\[([^\]]*)\]|\*([^*]*)\*|([^\[*]+)/g, (m, alt, strong, plain) => {
+      if (alt !== undefined) return `<span class="${altClass}">${lines(alt)}</span> `;
+      if (strong !== undefined) return `<strong>${lines(strong)}</strong>`;
+      return lines(plain);
+    })
+    .replace(/ (<br>)/g, '$1');
+
+  document.querySelectorAll('h1, h2, h3, .display-text').forEach((el) => {
+    if (el.querySelector('span, strong')) return;
+    const tpl = byKey.get(key(el.textContent));
+    if (!tpl) return;
+    const altClass = el.classList.contains('display-text') ? 'display-text_alt'
+      : el.tagName === 'H1' ? 'h1_alt' : 'h2_alt';
+    el.innerHTML = render(tpl, altClass);
+  });
+})();
+
 // Text split animations — wait for fonts to avoid mid-load reflow breaking line splits
 document.fonts.ready.then(() => {
   document.querySelectorAll('[data-split]').forEach((el) => {
